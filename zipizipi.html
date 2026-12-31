@@ -1,0 +1,683 @@
+<meta name='viewport' content='width=device-width, initial-scale=1'/><!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Konverter Data ke CSV / XLSX</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+</head>
+<body class="bg-gray-900 min-h-screen text-white p-4 md:p-8">
+    <div class="max-w-3xl mx-auto bg-gray-800 rounded-xl p-5 sm:p-6 shadow-2xl">
+        <h1 class="text-[clamp(1.5rem,4vw,2.2rem)] font-bold text-center text-emerald-400 mb-2">📊 Konverter dict.data ke XLSX / CSV</h1>
+        <p class="text-center text-xs sm:text-sm text-gray-400 mb-6">Proses bertahap (streaming) aman untuk file besar di HP &amp; PC</p>
+
+        <!-- Input File (tanpa accept ketat agar file .data tidak abu-abu di pemilih file Android) -->
+        <div class="mb-4">
+            <label for="fileInput" class="block mb-2 font-semibold">Pilih File Data:</label>
+            <input type="file" id="fileInput" class="w-full bg-gray-700 p-3 rounded-lg file:bg-emerald-500 file:text-white file:border-0 file:px-4 file:py-2 file:rounded-lg file:mr-4 cursor-pointer text-sm">
+            <p class="mt-2 text-xs text-gray-400">Pilih file <span class="text-emerald-300 font-semibold">dict.data</span> (bukan <span class="text-amber-300">dict.data.dz</span> karena itu file terkompresi).</p>
+            <p id="infoFile" class="hidden mt-2 text-xs sm:text-sm rounded-lg p-2.5 bg-gray-900/70 border border-gray-700"></p>
+        </div>
+
+        <!-- Pengaturan Output -->
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 mb-4">
+            <div>
+                <label for="formatOutput" class="block text-xs font-semibold text-gray-300 mb-1">Format Output</label>
+                <select id="formatOutput" class="w-full bg-gray-700 p-2.5 rounded-lg text-sm border border-gray-600 focus:outline-none focus:border-emerald-400">
+                    <option value="xlsx">Excel (.xlsx)</option>
+                    <option value="csv">CSV (.csv - paling ringan)</option>
+                </select>
+            </div>
+            <div>
+                <label for="barisPerFile" class="block text-xs font-semibold text-gray-300 mb-1">Pecah per File</label>
+                <select id="barisPerFile" class="w-full bg-gray-700 p-2.5 rounded-lg text-sm border border-gray-600 focus:outline-none focus:border-emerald-400"></select>
+            </div>
+            <div>
+                <label for="batasTotal" class="block text-xs font-semibold text-gray-300 mb-1">Batas Proses</label>
+                <select id="batasTotal" class="w-full bg-gray-700 p-2.5 rounded-lg text-sm border border-gray-600 focus:outline-none focus:border-emerald-400">
+                    <option value="0">Semua Baris</option>
+                    <option value="10000">Tes Cepat (10.000 baris)</option>
+                    <option value="50000">50.000 baris pertama</option>
+                    <option value="100000">100.000 baris pertama</option>
+                </select>
+            </div>
+        </div>
+
+        <!-- Catatan Mode XLSX -->
+        <p id="infoXlsx" class="mb-4 text-xs text-amber-200 bg-amber-900/30 border border-amber-700/60 rounded-lg p-3">
+            💡 Untuk file ratusan MB di HP Android, hasil <strong>.xlsx</strong> otomatis dipecah per beberapa puluh ribu baris agar RAM tidak penuh. Kolom <strong>No Kontrak</strong> otomatis tersimpan sebagai teks (tidak berubah jadi E+).
+        </p>
+
+        <!-- Opsi Excel khusus mode CSV -->
+        <label id="opsiNoKontrakWrap" class="hidden flex items-center gap-2 mb-5 text-sm text-gray-300 cursor-pointer select-none">
+            <input type="checkbox" id="amankanNoKontrak" checked class="w-4 h-4 accent-emerald-500 rounded">
+            <span>Amankan No Kontrak untuk Excel (cegah berubah jadi format E+ / hilangnya angka 0 di depan)</span>
+        </label>
+
+        <!-- Tombol Proses & Batal -->
+        <div class="flex flex-col sm:flex-row gap-3">
+            <button id="btnProses" class="flex-1 bg-blue-600 hover:bg-blue-700 transition p-3 rounded-lg font-bold text-base sm:text-lg disabled:bg-gray-600 disabled:cursor-not-allowed" disabled>
+                🚀 MULAI EKSTRAK
+            </button>
+            <button id="btnBatal" class="hidden sm:w-36 bg-red-600 hover:bg-red-700 transition p-3 rounded-lg font-bold text-base">
+                ⏹️ BATAL
+            </button>
+        </div>
+
+        <!-- Progress Bar -->
+        <div id="progressBox" class="hidden mt-5 bg-gray-900/80 border border-gray-700 rounded-lg p-4">
+            <div class="flex justify-between items-center text-xs sm:text-sm mb-2 gap-2">
+                <span id="statusProses" class="text-emerald-300 font-medium">Menyiapkan...</span>
+                <span id="persenProses" class="text-gray-300 font-mono shrink-0">0%</span>
+            </div>
+            <div class="w-full bg-gray-700 rounded-full h-3 overflow-hidden">
+                <div id="progressBar" class="bg-emerald-500 h-3 rounded-full transition-all duration-150" style="width: 0%"></div>
+            </div>
+            <p id="detailProgress" class="text-xs text-gray-400 mt-2"></p>
+        </div>
+
+        <!-- Hasil -->
+        <div id="hasilBox" class="hidden mt-6">
+            <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 mb-3">
+                <h2 class="text-xl font-semibold text-amber-400">✅ Hasil Ekstraksi:</h2>
+                <p id="ringkasanHasil" class="text-xs sm:text-sm text-gray-300"></p>
+            </div>
+
+            <!-- Daftar Tombol Download per Bagian -->
+            <div id="daftarDownload" class="space-y-2 mb-5"></div>
+
+            <!-- Preview Ringan -->
+            <div class="text-xs text-gray-400 mb-1.5">Preview (maks. 30 baris pertama):</div>
+            <div class="bg-gray-900 p-3 sm:p-4 rounded-lg max-h-64 overflow-auto text-xs border border-gray-700">
+                <pre id="previewHasil" class="whitespace-pre"></pre>
+            </div>
+        </div>
+    </div>
+
+    <!-- Notifikasi Popup -->
+    <div id="notifikasi" class="fixed bottom-6 right-6 bg-emerald-600 text-white p-4 rounded-lg shadow-xl hidden z-50 max-w-sm">
+        <p id="teksNotif" class="font-medium"></p>
+    </div>
+
+    <script>
+        const fileInput = document.getElementById('fileInput');
+        const infoFile = document.getElementById('infoFile');
+        const formatOutput = document.getElementById('formatOutput');
+        const barisPerFile = document.getElementById('barisPerFile');
+        const batasTotal = document.getElementById('batasTotal');
+        const infoXlsx = document.getElementById('infoXlsx');
+        const opsiNoKontrakWrap = document.getElementById('opsiNoKontrakWrap');
+        const amankanNoKontrak = document.getElementById('amankanNoKontrak');
+        const btnProses = document.getElementById('btnProses');
+        const btnBatal = document.getElementById('btnBatal');
+        const progressBox = document.getElementById('progressBox');
+        const statusProses = document.getElementById('statusProses');
+        const persenProses = document.getElementById('persenProses');
+        const progressBar = document.getElementById('progressBar');
+        const detailProgress = document.getElementById('detailProgress');
+        const hasilBox = document.getElementById('hasilBox');
+        const ringkasanHasil = document.getElementById('ringkasanHasil');
+        const daftarDownload = document.getElementById('daftarDownload');
+        const previewHasil = document.getElementById('previewHasil');
+        const notifikasi = document.getElementById('notifikasi');
+        const teksNotif = document.getElementById('teksNotif');
+
+        const HEADERS = [
+            'Merk/Tipe', 'NOKA', 'NOSIN', 'A/N Pemilik', 'Alamat', 'Pekerjaan',
+            'KE', 'Tenor', 'OVD', 'Bucket', 'Status', 'Angsuran',
+            'Sipok', 'JTH/Tempo', 'No Kontrak', 'Obj Type', 'Cabang'
+        ];
+        const HEADER_CSV = HEADERS.join(';');
+        const CHUNK_SIZE = 4 * 1024 * 1024; // Baca 4 MB per tahap agar aman di HP
+        const MAX_PREVIEW = 30;
+        const FLUSH_CSV_BATCH = 2000;
+
+        // Regex pre-compiled; mendukung tag pembuka HTML seperti <font color="ff0000"> sebelum isi CABANG
+        const RE_MERK_PRIMARY = /^(.*?)(?=\s*,\s*<\s*i\s*>\s*<\s*u\s*>\s*NOKA\s*<\/u>\s*<\/i>)/i;
+        const RE_MERK_FALLBACK = /^([^,<]+)/;
+        const RE_NOKA = /NOKA\s*<\/u>\s*<\/i>\s*,\s*(?:<(?!\/)[^>]+>\s*)*([A-Z0-9\-]+)/i;
+        const RE_NOSIN = /NOSIN\s*<\/u>\s*<\/i>\s*,\s*(?:<(?!\/)[^>]+>\s*)*([A-Z0-9\-]+)/i;
+        const RE_AN = /A\/N\s*<\/u>\s*<\/i>\s*,\s*(?:<(?!\/)[^>]+>\s*)*([^<]*?)(?=<|$)/i;
+        const RE_ALAMAT = /ALAMAT\s*<\/u>\s*<\/i>\s*,\s*(?:<(?!\/)[^>]+>\s*)*([^<]*?)(?=<|$)/i;
+        const RE_PEKERJAAN = /PEKERJAAN\s*<\/u>\s*<\/i>\s*,\s*(?:<(?!\/)[^>]+>\s*)*([^<]*?)(?=<|$)/i;
+        const RE_KE = /KE\s*<\/u>\s*<\/i>\s*,\s*(?:<(?!\/)[^>]+>\s*)*(\d+)/i;
+        const RE_TENOR = /TENOR\s*<\/u>\s*<\/i>\s*,\s*(?:<(?!\/)[^>]+>\s*)*(\d+)/i;
+        const RE_OVD = /OVD\s*<\/u>\s*<\/i>\s*,\s*(?:<(?!\/)[^>]+>\s*)*(\d+)/i;
+        const RE_BUCKET = /BUCKET\s*<\/u>\s*<\/i>\s*,\s*(?:<(?!\/)[^>]+>\s*)*([^<]*?)(?=<|$)/i;
+        const RE_STATUS = /STATUS\s*<\/u>\s*<\/i>\s*,\s*(?:<(?!\/)[^>]+>\s*)*([^<]*?)(?=<|$)/i;
+        const RE_ANGSURAN = /ANGSURAN\s*<\/u>\s*<\/i>\s*,\s*(?:<(?!\/)[^>]+>\s*)*([\d.,]+)/i;
+        const RE_SIPOK = /SIPOK\s*<\/u>\s*<\/i>\s*,\s*(?:<(?!\/)[^>]+>\s*)*([\d.,]+)/i;
+        const RE_JTH = /JTH_TEMPO\s*<\/u>\s*<\/i>\s*,\s*(?:<(?!\/)[^>]+>\s*)*([\d\/\-]+)/i;
+        const RE_NOKONTRAK = /NO_KONTRAK\s*<\/u>\s*<\/i>\s*,\s*(?:<(?!\/)[^>]+>\s*)*([A-Z0-9\-\/]+)/i;
+        const RE_OBJTYPE = /OBJ_TYPE\s*<\/u>\s*<\/i>\s*,\s*(?:<(?!\/)[^>]+>\s*)*([^<]*?)(?=<|$)/i;
+        const RE_CABANG = /CABANG\s*<\/u>\s*<\/i>\s*,\s*(?:<(?!\/)[^>]+>\s*)*([^<]*?)(?=<|$)/i;
+
+        let sedangMemproses = false;
+        let batalDiminta = false;
+        let notifTimer = null;
+        let daftarUrlAktif = [];
+
+        // Format angka ribuan gaya Indonesia
+        function formatAngka(n) {
+            return Number(n || 0).toLocaleString('id-ID');
+        }
+
+        // Format ukuran file yang mudah dibaca
+        function formatUkuran(bytes) {
+            if (bytes < 1024) return `${bytes} B`;
+            if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1).replace('.', ',')} KB`;
+            return `${(bytes / (1024 * 1024)).toFixed(2).replace('.', ',')} MB`;
+        }
+
+        // Bersihkan tag HTML sisa, spasi berlebih, dan koma pemisah di ujung field
+        function bersihkanNilai(nilai) {
+            return (nilai || '')
+                .replace(/<[^>]*>/g, '')
+                .trim()
+                .replace(/,\s*$/, '')
+                .trim();
+        }
+
+        function ambilField(baris, regex) {
+            const m = baris.match(regex);
+            return m ? bersihkanNilai(m[1]) : '';
+        }
+
+        function ambilMerk(baris) {
+            const mPrimary = baris.match(RE_MERK_PRIMARY);
+            if (mPrimary) return bersihkanNilai(mPrimary[1]);
+            const mFallback = baris.match(RE_MERK_FALLBACK);
+            return mFallback ? bersihkanNilai(mFallback[1]) : '';
+        }
+
+        // Konversi ke Number di XLSX hanya jika seluruh karakter berupa digit bulat murni
+        function keAngkaJikaBulat(val) {
+            return /^\d+$/.test(val) ? Number(val) : val;
+        }
+
+        // Amankan nilai CSV jika mengandung ';', '"', atau newline
+        function escapeCsv(nilai) {
+            const str = String(nilai ?? '');
+            if (/[;"\r\n]/.test(str)) {
+                return `"${str.replace(/"/g, '""')}"`;
+            }
+            return str;
+        }
+
+        // Nama dasar file output tanpa ekstensi
+        function ambilNamaDasar(namaAsli) {
+            return namaAsli.replace(/\.[^/.]+$/, '') || 'hasil_data';
+        }
+
+        // Helper baca chunk dengan fallback untuk WebView Android lama
+        function bacaChunkArrayBuffer(blob) {
+            if (typeof blob.arrayBuffer === 'function') {
+                return blob.arrayBuffer();
+            }
+            return new Promise((resolve, reject) => {
+                const fr = new FileReader();
+                fr.onload = () => resolve(fr.result);
+                fr.onerror = () => reject(fr.error || new Error('Gagal membaca potongan file.'));
+                fr.readAsArrayBuffer(blob);
+            });
+        }
+
+        // Beri jeda 1 tick ke event loop agar UI progress bar & tombol Batal tetap responsif
+        function beriJedaUI() {
+            return new Promise((resolve) => setTimeout(resolve, 0));
+        }
+
+        // Tampilkan notifikasi dengan reset timer dan tipe warna
+        function tampilkanNotif(teks, tipe = 'sukses') {
+            teksNotif.textContent = teks;
+            notifikasi.classList.remove('hidden', 'bg-emerald-600', 'bg-amber-600', 'bg-red-600');
+
+            if (tipe === 'peringatan') {
+                notifikasi.classList.add('bg-amber-600');
+            } else if (tipe === 'error') {
+                notifikasi.classList.add('bg-red-600');
+            } else {
+                notifikasi.classList.add('bg-emerald-600');
+            }
+
+            if (notifTimer) clearTimeout(notifTimer);
+            notifTimer = setTimeout(() => {
+                notifikasi.classList.add('hidden');
+            }, 4000);
+        }
+
+        // Bersihkan semua hasil dan lepaskan ObjectURL lama dari memori
+        function bersihkanHasilLama() {
+            for (const url of daftarUrlAktif) {
+                URL.revokeObjectURL(url);
+            }
+            daftarUrlAktif = [];
+            daftarDownload.innerHTML = '';
+            previewHasil.textContent = '';
+            ringkasanHasil.textContent = '';
+            hasilBox.classList.add('hidden');
+        }
+
+        // Perbarui pilihan baris per file sesuai format (XLSX vs CSV)
+        function perbaruiOpsiFormat() {
+            const isXlsx = formatOutput.value === 'xlsx';
+            barisPerFile.innerHTML = '';
+
+            const daftarOpsi = isXlsx
+                ? [
+                    { val: '10000', label: '10.000 baris / file (paling aman HP)' },
+                    { val: '25000', label: '25.000 baris / file (disarankan)' },
+                    { val: '50000', label: '50.000 baris / file (HP RAM besar / PC)' },
+                    { val: '100000', label: '100.000 baris / file (khusus PC)' }
+                ]
+                : [
+                    { val: '50000', label: '50.000 baris / file' },
+                    { val: '100000', label: '100.000 baris / file (disarankan)' },
+                    { val: '200000', label: '200.000 baris / file' },
+                    { val: '0', label: 'Semua dalam 1 file CSV' }
+                ];
+
+            for (const o of daftarOpsi) {
+                const opt = document.createElement('option');
+                opt.value = o.val;
+                opt.textContent = o.label;
+                if ((isXlsx && o.val === '25000') || (!isXlsx && o.val === '100000')) {
+                    opt.selected = true;
+                }
+                barisPerFile.appendChild(opt);
+            }
+
+            infoXlsx.classList.toggle('hidden', !isXlsx);
+            opsiNoKontrakWrap.classList.toggle('hidden', isXlsx);
+        }
+
+        // Ekstrak satu baris dict.data menjadi array 17 kolom
+        function parseBarisDict(barisMentah) {
+            const b = barisMentah.trim();
+            if (!b) return null;
+
+            const nokaMatch = b.match(RE_NOKA);
+            if (!nokaMatch) return null;
+
+            const merk = ambilMerk(b);
+            if (!merk) return null;
+
+            return [
+                merk,
+                bersihkanNilai(nokaMatch[1]),
+                ambilField(b, RE_NOSIN),
+                ambilField(b, RE_AN),
+                ambilField(b, RE_ALAMAT),
+                ambilField(b, RE_PEKERJAAN),
+                ambilField(b, RE_KE),
+                ambilField(b, RE_TENOR),
+                ambilField(b, RE_OVD),
+                ambilField(b, RE_BUCKET),
+                ambilField(b, RE_STATUS),
+                ambilField(b, RE_ANGSURAN),
+                ambilField(b, RE_SIPOK),
+                ambilField(b, RE_JTH),
+                ambilField(b, RE_NOKONTRAK),
+                ambilField(b, RE_OBJTYPE),
+                ambilField(b, RE_CABANG)
+            ];
+        }
+
+        // Konversi array kolom ke satu baris CSV
+        function keBarisCsv(kolom, proteksiNoKontrak) {
+            return kolom.map((nilai, idx) => {
+                if (idx === 14 && proteksiNoKontrak && nilai) {
+                    return `="${nilai.replace(/"/g, '""')}"`;
+                }
+                return escapeCsv(nilai);
+            }).join(';');
+        }
+
+        // Buat Blob Excel (.xlsx) dari array of arrays
+        function buatBlobXlsx(rowsAoa) {
+            const ws = XLSX.utils.aoa_to_sheet(rowsAoa);
+            ws['!cols'] = [
+                { wch: 24 }, { wch: 20 }, { wch: 16 }, { wch: 24 }, { wch: 42 }, { wch: 16 },
+                { wch: 6 },  { wch: 8 },  { wch: 8 },  { wch: 9 },  { wch: 8 },  { wch: 12 },
+                { wch: 12 }, { wch: 12 }, { wch: 18 }, { wch: 10 }, { wch: 16 }
+            ];
+            const wb = XLSX.utils.book_new();
+            XLSX.utils.book_append_sheet(wb, ws, 'Data');
+            const out = XLSX.write(wb, {
+                bookType: 'xlsx',
+                type: 'array',
+                compression: true
+            });
+            return new Blob([out], {
+                type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+            });
+        }
+
+        // Tambahkan kartu tombol download agar tidak diblokir pemblokir popup download massal di Android
+        function tambahTombolDownload(blob, namaFile, jumlahBaris) {
+            const url = URL.createObjectURL(blob);
+            daftarUrlAktif.push(url);
+
+            const kartu = document.createElement('div');
+            kartu.className = 'flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 bg-gray-900 border border-gray-700 rounded-lg p-3';
+
+            const info = document.createElement('div');
+            info.className = 'min-w-0';
+
+            const judul = document.createElement('p');
+            judul.className = 'text-sm font-semibold text-white truncate';
+            judul.textContent = namaFile;
+
+            const meta = document.createElement('p');
+            meta.className = 'text-xs text-gray-400';
+            meta.textContent = `${formatAngka(jumlahBaris)} baris • ${formatUkuran(blob.size)}`;
+
+            info.appendChild(judul);
+            info.appendChild(meta);
+
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = 'shrink-0 bg-emerald-600 hover:bg-emerald-700 transition px-4 py-2 rounded-lg text-sm font-bold';
+            btn.textContent = '⬇️ Download';
+
+            btn.addEventListener('click', () => {
+                const a = document.createElement('a');
+                a.href = url;
+                a.download = namaFile;
+                document.body.appendChild(a);
+                a.click();
+                document.body.removeChild(a);
+
+                btn.classList.remove('bg-emerald-600', 'hover:bg-emerald-700');
+                btn.classList.add('bg-gray-600', 'hover:bg-gray-500');
+                btn.textContent = '✓ Diunduh (Klik Ulang)';
+                tampilkanNotif(`📥 Mengunduh ${namaFile}`, 'sukses');
+            });
+
+            kartu.appendChild(info);
+            kartu.appendChild(btn);
+            daftarDownload.appendChild(kartu);
+            hasilBox.classList.remove('hidden');
+        }
+
+        function setProgress(persen, status, detail) {
+            const p = Math.max(0, Math.min(100, Math.round(persen)));
+            progressBar.style.width = `${p}%`;
+            persenProses.textContent = `${p}%`;
+            statusProses.textContent = status;
+            detailProgress.textContent = detail;
+        }
+
+        // Inisialisasi tampilan awal
+        perbaruiOpsiFormat();
+        formatOutput.addEventListener('change', perbaruiOpsiFormat);
+
+        // Saat memilih file
+        fileInput.addEventListener('change', () => {
+            const file = fileInput.files && fileInput.files[0];
+            bersihkanHasilLama();
+            progressBox.classList.add('hidden');
+
+            if (!file) {
+                btnProses.disabled = true;
+                infoFile.classList.add('hidden');
+                return;
+            }
+
+            btnProses.disabled = false;
+            infoFile.classList.remove('hidden', 'text-amber-300', 'text-emerald-300');
+
+            if (/\.dz$/i.test(file.name)) {
+                infoFile.classList.add('text-amber-300');
+                infoFile.textContent = `⚠️ ${file.name} (${formatUkuran(file.size)}) adalah file terkompresi (.dz). Sebaiknya pilih file dict.data yang sudah diekstrak.`;
+            } else {
+                infoFile.classList.add('text-emerald-300');
+                infoFile.textContent = `📄 ${file.name} (${formatUkuran(file.size)}) siap diproses.`;
+            }
+        });
+
+        // Tombol Batal
+        btnBatal.addEventListener('click', () => {
+            batalDiminta = true;
+            btnBatal.disabled = true;
+            btnBatal.textContent = 'Membatalkan...';
+        });
+
+        // Tombol Mulai Ekstrak (Streaming per 4 MB)
+        btnProses.addEventListener('click', async () => {
+            if (sedangMemproses) return;
+
+            const file = fileInput.files && fileInput.files[0];
+            if (!file) {
+                tampilkanNotif('Pilih file data terlebih dahulu.', 'peringatan');
+                return;
+            }
+
+            const mode = formatOutput.value;
+            if (mode === 'xlsx' && typeof XLSX === 'undefined') {
+                tampilkanNotif('❌ Library Excel belum termuat. Cek koneksi internet lalu refresh, atau pilih format CSV.', 'error');
+                return;
+            }
+
+            const maxPerFile = Number(barisPerFile.value) || 0;
+            const limitTotal = Number(batasTotal.value) || 0;
+            const proteksiNoKontrak = amankanNoKontrak.checked;
+            const namaDasar = ambilNamaDasar(file.name);
+
+            sedangMemproses = true;
+            batalDiminta = false;
+            bersihkanHasilLama();
+
+            btnProses.disabled = true;
+            btnProses.textContent = '⏳ MEMPROSES...';
+            btnBatal.disabled = false;
+            btnBatal.textContent = '⏹️ BATAL';
+            btnBatal.classList.remove('hidden');
+            fileInput.disabled = true;
+            formatOutput.disabled = true;
+            barisPerFile.disabled = true;
+            batasTotal.disabled = true;
+            progressBox.classList.remove('hidden');
+            setProgress(0, 'Mulai membaca file...', `0 / ${formatUkuran(file.size)}`);
+
+            let berhasil = 0;
+            let dilewati = 0;
+            let jumlahPart = 0;
+            let barisDiPart = 0;
+            let batasTercapai = false;
+            const previewBaris = [HEADER_CSV];
+
+            // Buffer XLSX
+            let rowsXlsx = [HEADERS];
+
+            // Buffer CSV (flushed tiap FLUSH_CSV_BATCH baris agar hemat memori)
+            let csvBlobParts = ['\uFEFF' + HEADER_CSV + '\r\n'];
+            let csvBatchTemp = [];
+
+            function flushCsvBatchTemp() {
+                if (csvBatchTemp.length > 0) {
+                    csvBlobParts.push(csvBatchTemp.join('\r\n') + '\r\n');
+                    csvBatchTemp = [];
+                }
+            }
+
+            async function simpanPartXlsx() {
+                if (barisDiPart === 0) return;
+                jumlahPart++;
+                const namaPart = `${namaDasar}_part${jumlahPart}.xlsx`;
+                setProgress(
+                    persenSaatIni,
+                    `Menyusun ${namaPart}...`,
+                    `Berhasil: ${formatAngka(berhasil)} baris | Dilewati: ${formatAngka(dilewati)}`
+                );
+                await beriJedaUI();
+
+                const blob = buatBlobXlsx(rowsXlsx);
+                tambahTombolDownload(blob, namaPart, barisDiPart);
+
+                // Segera kosongkan referensi array agar memori HP dilepas GC
+                rowsXlsx = [HEADERS];
+                barisDiPart = 0;
+                await beriJedaUI();
+            }
+
+            function simpanPartCsv(pakaiSuffixPart) {
+                if (barisDiPart === 0) return;
+                flushCsvBatchTemp();
+                jumlahPart++;
+                const namaPart = pakaiSuffixPart
+                    ? `${namaDasar}_part${jumlahPart}.csv`
+                    : `${namaDasar}_hasil.csv`;
+                const blob = new Blob(csvBlobParts, { type: 'text/csv;charset=utf-8;' });
+                tambahTombolDownload(blob, namaPart, barisDiPart);
+
+                csvBlobParts = ['\uFEFF' + HEADER_CSV + '\r\n'];
+                barisDiPart = 0;
+            }
+
+            let persenSaatIni = 0;
+
+            async function prosesSatuBaris(barisMentah) {
+                if (!barisMentah.trim()) return;
+
+                const kolom = parseBarisDict(barisMentah);
+                if (!kolom) {
+                    dilewati++;
+                    return;
+                }
+
+                berhasil++;
+                barisDiPart++;
+
+                if (previewBaris.length - 1 < MAX_PREVIEW) {
+                    previewBaris.push(keBarisCsv(kolom, mode === 'csv' && proteksiNoKontrak));
+                }
+
+                if (mode === 'xlsx') {
+                    // Kolom angka bulat (KE, Tenor, OVD, Angsuran, Sipok) dikonversi jadi Number
+                    // No Kontrak (indeks 14), NOKA, NOSIN, JTH/Tempo tetap string agar tidak jadi E+
+                    const rowXlsx = [
+                        kolom[0], kolom[1], kolom[2], kolom[3], kolom[4], kolom[5],
+                        keAngkaJikaBulat(kolom[6]),
+                        keAngkaJikaBulat(kolom[7]),
+                        keAngkaJikaBulat(kolom[8]),
+                        kolom[9], kolom[10],
+                        keAngkaJikaBulat(kolom[11]),
+                        keAngkaJikaBulat(kolom[12]),
+                        kolom[13], kolom[14], kolom[15], kolom[16]
+                    ];
+                    rowsXlsx.push(rowXlsx);
+
+                    if (maxPerFile > 0 && barisDiPart >= maxPerFile) {
+                        await simpanPartXlsx();
+                    }
+                } else {
+                    csvBatchTemp.push(keBarisCsv(kolom, proteksiNoKontrak));
+                    if (csvBatchTemp.length >= FLUSH_CSV_BATCH) {
+                        flushCsvBatchTemp();
+                    }
+                    if (maxPerFile > 0 && barisDiPart >= maxPerFile) {
+                        simpanPartCsv(true);
+                    }
+                }
+
+                if (limitTotal > 0 && berhasil >= limitTotal) {
+                    batasTercapai = true;
+                }
+            }
+
+            try {
+                const decoder = new TextDecoder('utf-8');
+                let offset = 0;
+                let sisaBaris = '';
+                let chunkPertama = true;
+
+                while (offset < file.size && !batalDiminta && !batasTercapai) {
+                    const end = Math.min(offset + CHUNK_SIZE, file.size);
+                    const buffer = await bacaChunkArrayBuffer(file.slice(offset, end));
+                    let teksChunk = decoder.decode(new Uint8Array(buffer), { stream: true });
+
+                    if (chunkPertama) {
+                        teksChunk = teksChunk.replace(/^\uFEFF/, '');
+                        chunkPertama = false;
+                    }
+
+                    const gabungan = sisaBaris + teksChunk;
+                    const daftarBaris = gabungan.split(/\r?\n/);
+                    sisaBaris = daftarBaris.pop() ?? '';
+
+                    for (let i = 0; i < daftarBaris.length; i++) {
+                        if (batalDiminta || batasTercapai) break;
+                        await prosesSatuBaris(daftarBaris[i]);
+                    }
+
+                    offset = end;
+                    persenSaatIni = limitTotal > 0
+                        ? Math.min(100, (berhasil / limitTotal) * 100)
+                        : (offset / file.size) * 100;
+
+                    setProgress(
+                        persenSaatIni,
+                        `Membaca ${formatUkuran(offset)} / ${formatUkuran(file.size)}`,
+                        `Berhasil: ${formatAngka(berhasil)} baris | Dilewati: ${formatAngka(dilewati)} baris | Bagian: ${jumlahPart}`
+                    );
+                    await beriJedaUI();
+                }
+
+                // Flush sisa karakter UTF-8 & baris terakhir jika selesai normal
+                if (!batalDiminta && !batasTercapai) {
+                    const sisaAkhir = sisaBaris + decoder.decode();
+                    if (sisaAkhir.trim()) {
+                        await prosesSatuBaris(sisaAkhir);
+                    }
+                }
+
+                // Simpan sisa baris terakhir menjadi part penutup
+                if (!batalDiminta && barisDiPart > 0) {
+                    if (mode === 'xlsx') {
+                        await simpanPartXlsx();
+                    } else {
+                        const pakaiSuffix = maxPerFile > 0 && (jumlahPart > 0 || berhasil > maxPerFile);
+                        simpanPartCsv(pakaiSuffix);
+                    }
+                }
+
+                if (berhasil > 0) {
+                    previewHasil.textContent = previewBaris.join('\n');
+                    hasilBox.classList.remove('hidden');
+                }
+
+                ringkasanHasil.textContent =
+                    `Berhasil: ${formatAngka(berhasil)} baris | Dilewati: ${formatAngka(dilewati)} baris | Total file: ${jumlahPart}` +
+                    (batalDiminta ? ' (dihentikan)' : (batasTercapai ? ' (batas tes tercapai)' : ''));
+
+                if (batalDiminta) {
+                    setProgress(persenSaatIni, 'Proses dibatalkan.', `Tersimpan ${jumlahPart} file bagian yang sudah selesai.`);
+                    tampilkanNotif('⏹️ Ekstraksi dibatalkan.', 'peringatan');
+                } else if (berhasil === 0) {
+                    setProgress(100, 'Selesai -- tidak ada data cocok.', `Dilewati: ${formatAngka(dilewati)} baris.`);
+                    tampilkanNotif('⚠️ Tidak ada baris yang cocok dengan pola dict.data.', 'peringatan');
+                } else {
+                    setProgress(100, 'Selesai!', `Total ${formatAngka(berhasil)} baris berhasil diekstrak menjadi ${jumlahPart} file.`);
+                    tampilkanNotif(`✅ Selesai! ${formatAngka(berhasil)} baris (${jumlahPart} file).`, 'sukses');
+                }
+            } catch (err) {
+                console.error(err);
+                setProgress(persenSaatIni, 'Terjadi kesalahan saat memproses.', err.message || String(err));
+                tampilkanNotif('❌ Gagal memproses file. Coba kecilkan batas baris per file atau pilih format CSV.', 'error');
+            } finally {
+                sedangMemproses = false;
+                batalDiminta = false;
+                btnProses.disabled = !(fileInput.files && fileInput.files.length > 0);
+                btnProses.textContent = '🚀 MULAI EKSTRAK';
+                btnBatal.classList.add('hidden');
+                fileInput.disabled = false;
+                formatOutput.disabled = false;
+                barisPerFile.disabled = false;
+                batasTotal.disabled = false;
+            }
+        });
+    </script>
+</body>
+</html>
